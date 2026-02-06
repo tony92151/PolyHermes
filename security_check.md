@@ -1,10 +1,10 @@
 # Security Check Report
 
 Date: 2025-09-24
-Scope: Quick static review of repo defaults/configs and client auth flows.
+Scope: Static review of repo defaults/configs, client auth flows, and update mechanisms. Includes a quick scan for suspicious patterns (eval/exec, shelling out, etc.).
 
 ## Summary
-This repo includes sensible warnings about rotating secrets, but there are still several security pitfalls that could lead to credential exposure or weak defaults if deployed without careful configuration.
+This repo includes sensible warnings about rotating secrets, but there are still several security pitfalls that could lead to credential exposure or weak defaults if deployed without careful configuration. A review of the update service found a supply‑chain risk (unsigned downloads + unsafe tar extraction). I did **not** find obvious hidden malicious code, but the automated update path increases the blast radius if a release artifact is compromised.
 
 ## Findings
 
@@ -46,6 +46,24 @@ Tokens in URLs can be logged by proxies, browser history, or network infrastruct
 **Recommendations**
 - Remove the fallback or gate it behind an explicit configuration for trusted environments only.
 - Ensure the ticket-based auth path is reliable and preferred.
+
+---
+
+### 4) Update service downloads and executes unsigned artifacts (Supply‑chain risk) (High)
+**Evidence**
+- The update service pulls release assets from GitHub, downloads a `*-update.tar.gz`, extracts it, and replaces runtime JAR/frontend files without signature verification or integrity pinning.【F:docker/update-service.py†L64-L213】【F:docker/update-service.py†L252-L389】
+- `tar.extractall` is used without path validation, which can be abused for path traversal if an attacker controls the archive contents.【F:docker/update-service.py†L244-L252】
+
+**Risk**
+If the GitHub release or network path is compromised, a malicious update package could be executed automatically, leading to remote code execution. The unsafe tar extraction could also overwrite arbitrary files on disk.
+
+**Recommendations**
+- Require release artifact signatures (e.g., cosign, GPG) and verify them before extracting or executing.
+- Validate tar members before extraction (reject absolute paths, `..` path traversal).
+- Consider pinning release checksums and enforcing HTTPS + strict TLS settings.
+
+## Malicious Code Check (Static)
+I scanned for common obfuscation or command‑execution patterns (e.g., `eval`, `exec`, shelling out, suspicious download‑and‑execute chains). The only notable code execution path is the **intended** update service (see Finding #4). No other clear signs of hidden malicious logic were found in this static review.
 
 ## Notes
 This is a static inspection; no dynamic tests or dependency vulnerability scans were run. Consider adding CI checks for secret scanning and dependency audits.
